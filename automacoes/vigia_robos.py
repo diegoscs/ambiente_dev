@@ -22,6 +22,10 @@
 #                  24/11/2026: confere tambem o que faria TODOS pararem juntos:
 #                  disparos do pg_cron recusados pelo GitHub (token do Vault) e
 #                  tokens dos secrets vencidos ou perto de vencer.
+#
+#                  29/11/2026: o resumo mostra os minutos do GitHub Actions
+#                  gastos no mes (cota do plano Free, so repos privados) e
+#                  avisa em #alertas a partir de 80%.
 # =============================================
 from __future__ import annotations
 
@@ -46,8 +50,18 @@ RESERVA = "--reserva" in sys.argv
 TOKENS = {
     "GH_PAT": "robô 001 (commits no daily-log)",
     "FINANCAS_DISPATCH_TOKEN": "disparo do sync e do backup",
+    "GH_BILLING_TOKEN": "minutos do Actions no resumo",
 }
 AVISAR_DIAS_ANTES = 15
+
+# GitHub Actions no plano Free: US$ 12 por mes de uso incluso (= 2.000 min de
+# runner Linux a US$ 0,006/min), zerando no dia 1. So repositorio PRIVADO gasta:
+# runner padrao em repo publico (este, com os robos) e gratis e nao conta.
+ACTIONS_INCLUSO_USD = 12.0
+ACTIONS_USD_MIN_LINUX = 0.006
+ACTIONS_AVISAR_PCT = 80
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
+         "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
 # Open Finance: o Pluggy atualiza cada banco 1x por dia e o sync roda 2x.
 # Mais que isso sem dado novo = "nao sincroniza desde".
@@ -180,7 +194,79 @@ def status_open_finance() -> tuple[str, str | None] | None:
     return f"⚠️ **{texto}**", f"⚠️ {texto}"
 
 
-def enviar_resumo_diario(robos: list[dict], problemas: list[str], linha_of: str | None = None) -> bool:
+def fmt_min(valor: float) -> str:
+    return f"{valor:,.0f}".replace(",", ".")
+
+
+def minutos_actions() -> tuple[str, str | None] | None:
+    """(linha do resumo, alerta ou None) com os minutos do GitHub Actions do mes.
+
+    Le o relatorio de uso da conta (precisa do GH_BILLING_TOKEN: fine-grained
+    so com "Plan: read" da conta) e soma o que os repositorios privados
+    gastaram, em dolar, convertido para minutos Linux - assim um runner
+    Windows/macOS, que custa mais por minuto, pesa o que pesa na cota.
+    Repositorio publico aparece a parte, como gratis. None = token ausente
+    (rodando no PC) ou GitHub fora: o resumo sai sem a linha."""
+    token = dl.ler_env().get("GH_BILLING_TOKEN")
+    if not token:
+        print("(sem GH_BILLING_TOKEN: resumo sai sem os minutos do Actions)", file=sys.stderr)
+        return None
+    agora = datetime.now(timezone.utc)
+    cab = {"Accept": "application/vnd.github+json", "User-Agent": "vigia_robos"}
+    try:
+        status, uso = dl.chamar_api_json(
+            f"https://api.github.com/users/{DONO}/settings/billing/usage?year={agora.year}&month={agora.month}",
+            token=token, cabecalhos=cab)
+        if status != 200:
+            print(f"(uso do Actions: HTTP {status} {uso.get('message', '')})", file=sys.stderr)
+            return None
+        # Lista publica: o token nao tem acesso a repositorio, nem precisa
+        status, repos = dl.chamar_api_json(
+            f"https://api.github.com/users/{DONO}/repos?type=owner&per_page=100", cabecalhos=cab)
+    except Exception as e:  # noqa: BLE001
+        print(f"(nao consegui ler o uso do Actions: {e})", file=sys.stderr)
+        return None
+    publicos = {r["name"] for r in repos} if status == 200 and isinstance(repos, list) else set()
+
+    privado_usd = publico_usd = 0.0
+    for item in uso.get("usageItems", []):
+        if item.get("product") != "actions" or str(item.get("unitType", "")).lower() != "minutes":
+            continue
+        if item.get("repositoryName") in publicos:
+            publico_usd += item.get("grossAmount") or 0
+        else:
+            privado_usd += item.get("grossAmount") or 0
+
+    limite = ACTIONS_INCLUSO_USD / ACTIONS_USD_MIN_LINUX
+    usados = privado_usd / ACTIONS_USD_MIN_LINUX
+    gratis = publico_usd / ACTIONS_USD_MIN_LINUX
+    pct = usados / limite * 100
+    sobram = max(limite - usados, 0)
+    proximo = datetime(agora.year + agora.month // 12, agora.month % 12 + 1, 1)
+    dias_mes = (proximo - datetime(agora.year, agora.month, 1)).days
+    projecao = usados / (agora.day - 1 + agora.hour / 24 + 1e-9) * dias_mes if agora.day > 1 else None
+
+    icone = "⚠️" if pct >= ACTIONS_AVISAR_PCT else "⏱️"
+    linha = (f"{icone} **GitHub Actions** · {fmt_min(usados)} de {fmt_min(limite)} min em {MESES[agora.month - 1]} "
+             f"({pct:.0f}%), sobram {fmt_min(sobram)} · zera em {proximo.strftime('%d/%m')}")
+    detalhes = []
+    if projecao is not None:
+        detalhes.append(f"no ritmo atual, ~{fmt_min(projecao)} min até o fim do mês")
+    if gratis:
+        detalhes.append(f"repos públicos: {fmt_min(gratis)} min, grátis")
+    if detalhes:
+        linha += "\n  " + " · ".join(detalhes)
+    print(f"Actions: {usados:.0f}/{limite:.0f} min privados ({pct:.0f}%), {gratis:.0f} min publicos")
+
+    alerta = None
+    if pct >= ACTIONS_AVISAR_PCT:
+        alerta = (f"⏱️ GitHub Actions: {fmt_min(usados)} de {fmt_min(limite)} min do plano Free já usados "
+                  f"({pct:.0f}%); ao acabar, os workflows dos repos privados param até {proximo.strftime('%d/%m')}")
+    return linha, alerta
+
+
+def enviar_resumo_diario(robos: list[dict], problemas: list[str], linha_of: str | None = None,
+                         linha_actions: str | None = None) -> bool:
     """Uma mensagem por dia em #resumo-diario: cada robo com a ultima execucao e
     a mensagem dela, mais o que precisa de atencao. O robo do Open Finance
     aparece so com o status. Chega sem apitar. Devolve True se chegou."""
@@ -193,6 +279,8 @@ def enviar_resumo_diario(robos: list[dict], problemas: list[str], linha_of: str 
         msg = msg[:110] + "…" if len(msg) > 110 else msg
         linhas.append(f"{ICONE_SAUDE.get(r['saude'], '•')} **{nome(r)}** · {quando(r.get('dta_fim') or r.get('dta_ini'))}"
                       + (f"\n  {msg}" if msg else ""))
+    if linha_actions:
+        linhas += ["", linha_actions]
     if problemas:
         linhas += ["", "**Precisa de atenção:**", *problemas]
     titulo = f"📋 Resumo da {turno()} de {datetime.now(TZ).strftime('%d/%m')}: " + (
@@ -201,7 +289,8 @@ def enviar_resumo_diario(robos: list[dict], problemas: list[str], linha_of: str 
                                 silencioso=True)
 
 
-REPO = "diegoscs/ambiente_dev"
+DONO = "diegoscs"
+REPO = f"{DONO}/ambiente_dev"
 ORIGENS_PROPRIAS = ("vigia", "saude_dmc")  # avisos que ja vao direto ao Discord
 
 
@@ -291,6 +380,9 @@ def main() -> int:
     of = status_open_finance()
     if of and of[1]:
         problemas.append(of[1])
+    actions = minutos_actions()
+    if actions and actions[1]:
+        problemas.append(actions[1])
 
     robos = dl.ler_saude_robos()
     if not robos and not problemas:
@@ -307,7 +399,7 @@ def main() -> int:
         if r["saude"] not in dl.SAUDE_BOA and not (of and eh_open_finance(r)):
             problemas.append(descrever_problema(r))
 
-    enviar_resumo_diario(robos, problemas, of[0] if of else None)
+    enviar_resumo_diario(robos, problemas, of[0] if of else None, actions[0] if actions else None)
 
     if problemas:
         n = len(problemas)
