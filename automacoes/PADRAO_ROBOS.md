@@ -30,6 +30,17 @@ processo novo é de um destes três tipos, e o tipo decide onde ele mora:
 - Modo `LOCAL` só quando o robô precisa de algo que só existe no PC (arquivo
   local, rede interna, Postgres `dm`). Nesse caso ele continua registrando no
   Supabase, e o README explica por que não roda na nuvem.
+- **Neste repo, o Actions não gasta cota.** Ele é público, e em repo público
+  os runners padrão do GitHub são grátis e sem limite de minutos. Os 2.000
+  min/mês do plano Free valem só para os repos privados (cada job arredondado
+  para cima ao minuto; Windows conta 2×, macOS 10×). Por isso o robô novo mora
+  aqui, com log que só mostra contagens.
+- **Repo privado só quando o log ou o arquivo não pode ser público.** Hoje: o
+  sync do Open Finance (`financas-app`) e o backup (`backups-supabase`). O
+  disparador daqui que acompanha o run de lá é grátis; o run de lá conta na
+  cota. Lá, um job só por execução, `ubuntu`, sem passo que não precisa rodar
+  todo dia. Em 04/12/2026 os privados gastavam ~140 min/mês (7%). O resumo
+  diário do vigia mostra o uso do mês e avisa a partir de 80%.
 
 ## 2. Estrutura
 
