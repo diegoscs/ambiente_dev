@@ -21,7 +21,7 @@ vermelho e o robô em ERROR no hub e no vigia; aviso vira notificação no hub.
 | Edge Functions | sumiu (404), quebrada (5xx) ou **aceitou chamada sem login** | resposta inesperada |
 | RLS | alguma tabela do app sem RLS | |
 | Tamanho do banco | | acima de 400 MB (o grátis tem 500) |
-| Assinaturas | | negócio vencido (só leitura) ou vencendo em até 7 dias |
+| Assinaturas (app com cobrança) | | negócio vencido (só leitura) ou vencendo em até 7 dias |
 | Último lançamento | | (informativo) |
 
 A regra de "vencido" é a mesma de `estoque.pode_escrever()` e de
@@ -40,6 +40,7 @@ do DMC inteiro (Auth, tamanho) e erro fora das checagens vão para o canal geral
 |---|---|---|---|
 | estoque-tattoo | `estoque` | `estoque.estoques` | `#cliente-estoque` |
 | agendacliente | `agenda` | `agenda.assinaturas` | `#alertas` (sem canal próprio ainda) |
+| organograma | `organograma` | sem cobrança (não confere) | `#alertas` (sem canal próprio ainda) |
 
 ## Uso
 
@@ -74,3 +75,7 @@ Secrets (`ambiente_dev`): `SUPABASE_URL`, `SUPABASE_KEY` (registro no DMP) e
 - **02/12/2026**: entra o agendacliente (schema `agenda`). Os avisos passam a
   ser separados por canal (aviso da agenda vai só para o `#alertas`). Dry-run:
   os dois sites e as duas APIs ok, RLS 13/13 no estoque e 8/8 na agenda, 14 MB.
+- **05/12/2026**: entra o organograma (schema `organograma`, app sem cobrança:
+  `tabela_assinatura` vazia pula a checagem de assinatura; último lançamento =
+  última edição de um mês). Dry-run: os três sites e as três APIs ok, RLS 13/13
+  no estoque, 12/12 na agenda e 9/9 no organograma, 15 MB.
