@@ -81,8 +81,11 @@ select max(m) from (
 
 SQL_ULTIMO_LANCAMENTO_AGENDA = "select max(created_at) from agenda.agendamentos"
 
+SQL_ULTIMO_LANCAMENTO_ORGANOGRAMA = "select max(atualizado_em) from organograma.meses"
+
 # Apps de cliente no DMC. Cliente novo = uma entrada aqui (ate o cadastro
 # plataforma.apps existir). canal = canal do Discord que recebe os avisos do app.
+# tabela_assinatura None = app sem cobranca (nao confere assinatura).
 APPS = [
     {"nome": "estoque-tattoo", "site": "https://estoque-tattoo-rho.vercel.app", "schema": "estoque",
      "tabela_api": "estoques", "tabela_assinatura": "estoques", "funcoes": ("estoque-admin",),
@@ -90,6 +93,9 @@ APPS = [
     {"nome": "agendacliente", "site": "https://agendacliente.vercel.app", "schema": "agenda",
      "tabela_api": "assinaturas", "tabela_assinatura": "assinaturas", "funcoes": (),
      "sql_ultimo": SQL_ULTIMO_LANCAMENTO_AGENDA, "canal": "alertas"},
+    {"nome": "organograma", "site": "https://organograma-inovector.vercel.app", "schema": "organograma",
+     "tabela_api": "organizacoes", "tabela_assinatura": None, "funcoes": (),
+     "sql_ultimo": SQL_ULTIMO_LANCAMENTO_ORGANOGRAMA, "canal": "alertas"},
 ]
 
 # Erros desta execucao por canal de cliente (o alerta de erro do canal do
@@ -201,13 +207,14 @@ def checar_banco() -> list[Checagem]:
             else:
                 resultado.append(("ok", f"{schema}: RLS em {total}/{total}", canal))
 
-            negocios, bloqueados, cortesia, vencidos, vencendo = conn.execute(
-                SQL_ASSINATURAS.format(schema=schema, tabela=app["tabela_assinatura"]), (VENCENDO_DIAS,)).fetchone()
-            resultado.append(("ok", f"{schema}: {negocios} negócio(s), {cortesia} cortesia, {bloqueados} bloqueado(s)", canal))
-            if vencidos:
-                resultado.append(("aviso", f"{nome}: {vencidos} negócio(s) com assinatura vencida (só leitura)", canal))
-            if vencendo:
-                resultado.append(("aviso", f"{nome}: {vencendo} negócio(s) vencendo em até {VENCENDO_DIAS} dias", canal))
+            if app["tabela_assinatura"]:
+                negocios, bloqueados, cortesia, vencidos, vencendo = conn.execute(
+                    SQL_ASSINATURAS.format(schema=schema, tabela=app["tabela_assinatura"]), (VENCENDO_DIAS,)).fetchone()
+                resultado.append(("ok", f"{schema}: {negocios} negócio(s), {cortesia} cortesia, {bloqueados} bloqueado(s)", canal))
+                if vencidos:
+                    resultado.append(("aviso", f"{nome}: {vencidos} negócio(s) com assinatura vencida (só leitura)", canal))
+                if vencendo:
+                    resultado.append(("aviso", f"{nome}: {vencendo} negócio(s) vencendo em até {VENCENDO_DIAS} dias", canal))
 
             ultimo = conn.execute(app["sql_ultimo"]).fetchone()[0]
             dias = (hoje_utc - ultimo).days if ultimo else None
