@@ -15,7 +15,9 @@ on:
   # Este schedule e a RESERVA (--reserva), independente do Supabase: se o vigia
   # das 09:00 ja passou no dia, ele sai sem gravar nada; se nao passou, o
   # disparo falhou (token vencido, Supabase fora) e ele avisa. Marcado para
-  # 12:00 SP; com o atraso do GitHub, roda na tarde.
+  # 12:00 SP; com o atraso do GitHub, roda na tarde - ou ate de madrugada do
+  # dia seguinte (12 a 16/12/2026). Por isso confere o ultimo 09:00 que ja
+  # passou, e nao a data de hoje.
   schedule:
     - cron: "0 15 * * *"
   workflow_dispatch:
