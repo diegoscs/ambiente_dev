@@ -26,13 +26,18 @@
 #                  29/11/2026: o resumo mostra os minutos do GitHub Actions
 #                  gastos no mes (cota do plano Free, so repos privados) e
 #                  avisa em #alertas a partir de 80%.
+#
+#                  20/12/2026: a reserva confere o ultimo vigia das 09:00 que ja
+#                  devia ter saido, nao "hoje". O schedule do GitHub chegou a
+#                  atrasar 14-16 h (12 a 16/12): a reserva caia de madrugada,
+#                  antes das 09:00 do dia novo, e acusava falso alarme.
 # =============================================
 from __future__ import annotations
 
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -299,6 +304,21 @@ def turno() -> str:
     return "manhã" if datetime.now(TZ).hour < 13 else "tarde"
 
 
+HORA_VIGIA = 9                          # vigia da manha pelo pg_cron (12:00 UTC)
+FOLGA_DEPOIS = timedelta(minutes=30)    # tempo para o disparo das 09:00 aparecer
+FOLGA_ANTES = timedelta(minutes=10)     # relogio do pg_cron x GitHub
+
+
+def ultimo_vigia_esperado(agora: datetime) -> datetime:
+    """09:00 (SP) mais recente que ja devia ter rodado: hoje, se ja passou das
+    09:30; senao, ontem. Assim a reserva atrasada de madrugada confere o dia
+    anterior em vez de cobrar um vigia que ainda nem chegou a hora."""
+    alvo = agora.astimezone(TZ).replace(hour=HORA_VIGIA, minute=0, second=0, microsecond=0)
+    if agora < alvo + FOLGA_DEPOIS:
+        alvo -= timedelta(days=1)
+    return alvo
+
+
 def execucoes_do_vigia() -> list[dict] | None:
     """Ultimas execucoes deste workflow no GitHub (o historico do proprio vigia).
     Precisa do GH_TOKEN do Actions; fora dele (no PC) devolve None."""
@@ -359,16 +379,19 @@ def main() -> int:
     # nao tem o que fazer. Se nao, o disparo falhou - e isso vira um problema.
     problemas = []
     if RESERVA:
-        hoje = datetime.now(TZ).date()
-        rodou_hoje = execucoes is not None and any(
+        # O schedule do GitHub atrasa horas (ja chegou a 16 h) e pode cair de
+        # madrugada, antes do vigia do dia. Por isso a conta e pelo ultimo
+        # 09:00 que ja passou (com folga), e nao pela data de hoje.
+        esperado = ultimo_vigia_esperado(datetime.now(TZ))
+        rodou = execucoes is not None and any(
             r.get("event") == "workflow_dispatch" and r.get("conclusion") in ("success", "failure")
-            and datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(TZ).date() == hoje
+            and datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")) >= esperado - FOLGA_ANTES
             for r in execucoes)
-        if rodou_hoje:
-            print("Reserva: o vigia ja passou hoje - nada a fazer.")
+        if rodou:
+            print(f"Reserva: o vigia de {esperado:%d/%m %H:%M} ja passou - nada a fazer.")
             return 0
         problemas.append(
-            "🛰️ O vigia das 09:00 não rodou: o disparo pelo Supabase (pg_cron) "
+            f"🛰️ O vigia das 09:00 ({esperado:%d/%m}) não rodou: o disparo pelo Supabase (pg_cron) "
             "pode ter falhado. Confira o token github_dispatch_token no Vault."
         )
 
